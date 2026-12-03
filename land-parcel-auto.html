@@ -185,7 +185,7 @@ function parseDbf(buffer) {
   let pos=32;
   while(pos<hLen-1){
     const nb=new Uint8Array(buffer,pos,11);
-    const name=new TextDecoder('ascii').decode(nb).replace(/\0/g,'').trim();
+    const name=new TextDecoder('euc-kr').decode(nb).replace(/\0/g,'').trim(); // 한글 필드명 대응 (ASCII 호환)
     if(!name)break;
     const type=String.fromCharCode(new Uint8Array(buffer,pos+11,1)[0]);
     const len =new Uint8Array(buffer,pos+16,1)[0];
@@ -675,6 +675,21 @@ tbody.result-body td:last-child { border-right:none; }
   display: inline-block; padding: 3px 8px; border-radius: 4px;
   font-size: 10px; font-weight: 700; white-space: nowrap;
 }
+
+/* ── 산지 분류 패널 스타일 ─────────────────────────────── */
+.forest-map-select {
+  padding: 5px 8px; border: 1.5px solid var(--border); border-radius: 6px;
+  background: var(--white); font-size: 12px; font-family: 'Noto Sans KR', sans-serif;
+  color: var(--ink2); cursor: pointer; outline: none; min-width: 190px;
+}
+.forest-map-select.unset { border-color: #f0b429; background: var(--amber-light); color: var(--amber); font-weight: 700; }
+.forest-opt-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  font-size: 12px; color: var(--ink2); cursor: pointer; user-select: none;
+}
+.forest-opt-row input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--green); cursor: pointer; }
+.forest-stat-table td.left, .forest-stat-table th.left { text-align: left; padding-left: 18px; }
 </style>
 <script>
 // 기본값 설정
@@ -736,6 +751,11 @@ window.addEventListener('DOMContentLoaded', function() {
       <div class="sp-item" id="shp-sp4">
         <div class="sp-circle">4</div>
         <div class="sp-label">🌾 농지 분류</div>
+      </div>
+      <div class="sp-line" id="shp-spl4"></div>
+      <div class="sp-item" id="shp-sp5">
+        <div class="sp-circle">5</div>
+        <div class="sp-label">🌲 산지 분류</div>
       </div>
     </div>
 
@@ -942,6 +962,7 @@ window.addEventListener('DOMContentLoaded', function() {
           <button class="btn-sm" onclick="sendToLocationMap()" style="background:var(--teal,#0f766e);color:white;border-color:var(--teal,#0f766e)">🗺️ 위치도에서 보기</button>
           <button class="btn-sm" onclick="exportShpExcel()" style="background:var(--ink);color:white;border-color:var(--ink)">📥 엑셀 저장</button>
           <button class="btn-sm" onclick="goFarmAnalysis()" style="background:var(--green);color:white;border-color:var(--green)">🌾 농지 분류</button>
+          <button class="btn-sm" onclick="goForestAnalysis()" style="background:#14532d;color:white;border-color:#14532d">🌲 산지 분류</button>
         </div>
         <div class="style-panel-wrap" id="stylePanelWrap" style="display:none;margin-bottom:12px">
           <button class="style-panel-header" onclick="toggleStyleBody()">
@@ -1231,6 +1252,120 @@ window.addEventListener('DOMContentLoaded', function() {
   </div><!-- /shp-panel4 -->
 
 
+  <!-- ══════════════════════════════════════════════════════
+       SHP STEP 5 — 산지 분류
+       ══════════════════════════════════════════════════════ -->
+  <div class="step-panel" id="shp-panel5">
+
+    <!-- ── 서브스텝 A: 산지구분도 업로드 · 분류 기준 ── -->
+    <div id="forest-sub-A">
+
+      <div class="sec-card">
+        <div class="farm-step-header">
+          <div class="farm-step-num">1</div>
+          <div>
+            <div class="farm-step-title">산지구분도 SHP 업로드</div>
+            <div class="farm-step-sub">산림청 산지구분도 SHP를 <strong>.zip</strong>으로 압축해서 올려주세요. 연속지적도·구역계와 <strong>동일한 좌표계</strong>여야 합니다. 구역계 범위 밖 도형은 자동으로 걸러집니다.</div>
+          </div>
+        </div>
+        <div class="upload-box" id="forestDropZone"
+          onclick="document.getElementById('forestFile').click()"
+          ondragover="dragOver(event,'forestDropZone')" ondragleave="dragLeave('forestDropZone')" ondrop="forestDrop(event)">
+          <div class="upload-icon" id="forestIcon">🌲</div>
+          <div class="upload-title" id="forestTitle">산지구분도 ZIP 업로드</div>
+          <div class="upload-desc" id="forestDesc">산지구분도 SHP를 ZIP으로 압축해서 올려주세요<br>드래그&드롭도 가능합니다</div>
+          <label class="upload-label">📎 파일 선택</label>
+          <input type="file" id="forestFile" accept=".zip" onchange="handleForestFile(event)" style="display:none">
+        </div>
+      </div>
+
+      <div id="forestProgress" style="display:none;margin-bottom:14px">
+        <div class="sec-card" style="padding:14px 18px">
+          <div id="forestLogArea" style="font-size:11px;font-family:'DM Mono',monospace;line-height:1.9;color:var(--ink2);max-height:260px;overflow-y:auto"></div>
+          <div style="margin-top:8px;background:var(--border);border-radius:4px;height:5px;overflow:hidden">
+            <div id="forestBar" style="height:100%;background:var(--green);width:0%;transition:width 0.3s;border-radius:4px"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec-card" id="forest-map-wrap" style="display:none">
+        <div class="farm-step-header">
+          <div class="farm-step-num" style="background:var(--blue)">2</div>
+          <div>
+            <div class="farm-step-title">산지구분 속성값 매핑</div>
+            <div class="farm-step-sub">산지구분이 들어 있는 속성 필드를 고르고, 값마다 분류를 지정합니다. 자동 인식되지 않은 값(노란색)은 직접 선택해야 합니다. 코드값(1, 2, 3 등)이면 산림청 범례를 보고 지정해주세요.</div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:12px;color:var(--ink2)">
+          <strong>구분 필드</strong>
+          <select class="filter-sel" id="forestFieldSel" onchange="onForestFieldChange(this.value)"></select>
+          <span id="forestFieldInfo" style="color:var(--ink3);font-size:11px"></span>
+        </div>
+        <div style="overflow-x:auto;border-radius:8px;border:1px solid var(--border)" id="forestMapTable"></div>
+      </div>
+
+      <div class="sec-card" id="forest-opt-wrap" style="display:none">
+        <div class="farm-step-header">
+          <div class="farm-step-num" style="background:var(--amber)">3</div>
+          <div>
+            <div class="farm-step-title">분류 대상 필지</div>
+            <div class="farm-step-sub">기본은 지목이 <strong>임야(임)</strong>인 편입 필지입니다. 필지가 여러 산지구분에 걸치면 구분별로 나눠 면적을 배분합니다.</div>
+          </div>
+        </div>
+        <label class="forest-opt-row">
+          <input type="checkbox" id="forestIncludeOther" onchange="renderForestTargetInfo()">
+          <span>임야 외 지목(대·도로·구거 등)도 산지구분도와 겹치면 포함 <span style="color:var(--ink3)">— 전·답·과수원은 농지분류 대상이라 제외</span></span>
+        </label>
+        <div id="forestTargetInfo" style="margin-top:10px;font-size:12px;color:var(--ink2)"></div>
+      </div>
+
+      <div class="nav-btns">
+        <button class="btn-prev" onclick="shpGoStep(3)">← Step 3으로</button>
+        <button class="btn-next" id="forestRunBtn" onclick="runForestClassify()" disabled>🌲 분류 적용 →</button>
+      </div>
+    </div><!-- /forest-sub-A -->
+
+    <!-- ── 서브스텝 B: 결과 ── -->
+    <div id="forest-sub-B" style="display:none">
+
+      <div class="sec-card">
+        <div class="sec-card-title"><div class="dot" style="background:var(--green)"></div>① 산지 현황 요약</div>
+        <div style="overflow-x:auto;border-radius:8px;border:1px solid var(--border)" id="forest-table1"></div>
+        <div id="forest-table1-note" style="font-size:11px;color:var(--ink3);margin-top:8px"></div>
+      </div>
+
+      <div class="sec-card" style="padding:16px 20px">
+        <div class="sec-card-title"><div class="dot"></div>산지 필지 목록</div>
+        <div class="table-wrap">
+          <table class="result" style="min-width:1250px">
+            <thead>
+              <tr class="th-main">
+                <th>PNU</th><th>연번</th><th>시도</th><th>시군구</th><th>읍면동</th><th>대장구분</th>
+                <th>지번</th><th>지목</th>
+                <th>필지구적면적(㎡)</th>
+                <th>편입구적면적(㎡)</th>
+                <th style="background:#1a3a6e;color:white;border-right:1px solid rgba(255,255,255,0.15)">편입면적 보정(㎡)</th>
+                <th>편입구분</th>
+                <th style="background:#14532d;color:white">산지구분</th>
+                <th style="background:#14532d;color:white">분할</th>
+              </tr>
+            </thead>
+            <tbody id="forest-result-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="nav-btns">
+        <button class="btn-prev" onclick="showForestSubA()">← 기준 수정</button>
+        <div style="display:flex;gap:8px">
+          <button class="btn-next" style="background:var(--ink);border-color:var(--ink)" onclick="shpGoStep(3)">← Step 3</button>
+          <button class="btn-next" onclick="exportForestExcel()">📥 산지조서 엑셀</button>
+        </div>
+      </div>
+    </div><!-- /forest-sub-B -->
+
+  </div><!-- /shp-panel5 -->
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -1395,12 +1530,12 @@ function switchMode(mode) {} // xlsx 모드 제거됨
 
 // ─── SHP 스텝 이동 ─────────────────────────────────────
 function shpGoStep(n) {
-  for (let i = 1; i <= 4; i++) {
+  for (let i = 1; i <= 5; i++) {
     const panel = document.getElementById(`shp-panel${i}`);
     const sp    = document.getElementById(`shp-sp${i}`);
     if (panel) panel.classList.toggle('active', i === n);
     if (sp)    sp.className = 'sp-item' + (i === n ? ' active' : i < n ? ' done' : '');
-    if (i < 4) {
+    if (i < 5) {
       const line = document.getElementById(`shp-spl${i}`);
       if (line) line.className = 'sp-line' + (i < n ? ' done' : '');
     }
@@ -1413,6 +1548,8 @@ function shpGoStep(n) {
     if (subB) subB.style.display = 'none';
     if (typeof renderFarmSubA === 'function') renderFarmSubA();
   }
+  // Step 5 진입 시 산지 분류 Sub A 표시
+  if (n === 5 && typeof showForestSubA === 'function') showForestSubA();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -3527,6 +3664,7 @@ function resetAll() {
   if (typeof farmInfraExcluded !== 'undefined') farmInfraExcluded.clear();
   if (typeof farmManualList    !== 'undefined') farmManualList = [];
   if (typeof farmResultRows    !== 'undefined') farmResultRows = [];
+  if (typeof resetForestState  === 'function') resetForestState();
   document.getElementById('jijukDropZone').classList.remove('done');
   document.getElementById('jijukIcon').textContent = '🗺️';
   document.getElementById('jijukTitle').textContent = '연속지적도 ZIP 업로드';
@@ -4145,6 +4283,529 @@ function exportFarmExcel() {
   const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   XLSX.writeFile(wb, `농지편입조서_${today}.xlsx`, { cellStyles: true });
   showToast(`📥 농지조서 다운로드 완료! 전체 ${farmResultRows.length}필지 · 농업생산기반시설 ${infraSrc.length}필지 · 사실상농지 ${realSrc.length}필지`);
+}
+</script>
+<script>
+// ═══════════════════════════════════════════════════════
+// STEP 5 — 산지 분류
+// 산지구분도 SHP × 편입 필지 교차분석
+//   → 보전산지(공익용·임업용) / 준보전산지 / 미분류
+// ═══════════════════════════════════════════════════════
+
+const FOREST_CLASS_DEF = {
+  public:       { label:'공익용산지',            group:'보전산지',   full:'보전산지(공익용)', bg:'var(--green-light)', color:'var(--green-mid)' },
+  timber:       { label:'임업용산지',            group:'보전산지',   full:'보전산지(임업용)', bg:'var(--blue-light)',  color:'var(--blue)' },
+  semi:         { label:'준보전산지',            group:'준보전산지', full:'준보전산지',       bg:'var(--amber-light)', color:'var(--amber)' },
+  unclassified: { label:'산지구분도 외(미분류)', group:'미분류',     full:'산지구분도 외(미분류)', bg:'var(--gray)',   color:'var(--ink2)' },
+};
+const FOREST_ORDER    = ['public', 'timber', 'semi', 'unclassified'];
+const FOREST_REAL     = ['public', 'timber', 'semi'];
+const FOREST_MIN_AREA = 0.5; // ㎡ — 편입 산출과 동일 기준
+
+// ─── 상태 ──────────────────────────────────────────────
+let forestFeatures    = [];   // [{props, jsts}] 구역계 범위 내 산지구분도 도형
+let forestTree        = null; // STRtree (없으면 선형 탐색)
+let forestFieldKeys   = [];
+let forestField       = '';
+let forestFieldValues = [];   // [{value, count, cls}]  cls: public|timber|semi|none|unset
+let forestResultRows  = [];
+
+function resetForestState() {
+  forestFeatures = []; forestTree = null; forestFieldKeys = [];
+  forestField = ''; forestFieldValues = []; forestResultRows = [];
+  const $ = id => document.getElementById(id);
+  if ($('forestDropZone')) {
+    $('forestDropZone').classList.remove('done');
+    $('forestIcon').textContent  = '🌲';
+    $('forestTitle').textContent = '산지구분도 ZIP 업로드';
+    $('forestProgress').style.display = 'none';
+    $('forestLogArea').innerHTML = '';
+    $('forestBar').style.width = '0%';
+    $('forest-map-wrap').style.display = 'none';
+    $('forest-opt-wrap').style.display = 'none';
+    $('forestRunBtn').disabled = true;
+    $('forestFile').value = '';
+    $('forest-sub-A').style.display = 'block';
+    $('forest-sub-B').style.display = 'none';
+  }
+}
+
+// ─── 진입 ──────────────────────────────────────────────
+function goForestAnalysis() {
+  if (!shpResultRows || shpResultRows.length === 0) {
+    showToast('⚠️ 먼저 편입 분석을 완료해주세요');
+    return;
+  }
+  shpGoStep(5);
+}
+function showForestSubA() {
+  document.getElementById('forest-sub-A').style.display = 'block';
+  document.getElementById('forest-sub-B').style.display = 'none';
+  renderForestTargetInfo();
+}
+function showForestSubB() {
+  document.getElementById('forest-sub-A').style.display = 'none';
+  document.getElementById('forest-sub-B').style.display = 'block';
+  renderForestResult();
+}
+
+// ─── 업로드 ────────────────────────────────────────────
+function forestDrop(e) {
+  e.preventDefault();
+  dragLeave('forestDropZone');
+  const file = e.dataTransfer.files[0];
+  if (file) processForestShp(file);
+}
+function handleForestFile(e) {
+  const file = e.target.files[0];
+  if (file) processForestShp(file);
+  e.target.value = '';
+}
+
+function forestBBox(geom) {
+  if (!geom) return null;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const walk = c => {
+    if (typeof c[0] === 'number') {
+      if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0];
+      if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1];
+    } else { for (const s of c) walk(s); }
+  };
+  if (geom.type === 'GeometryCollection') { for (const g of geom.geometries || []) { const b = forestBBox(g); if (b) { minX = Math.min(minX, b[0]); minY = Math.min(minY, b[1]); maxX = Math.max(maxX, b[2]); maxY = Math.max(maxY, b[3]); } } }
+  else if (geom.coordinates) walk(geom.coordinates);
+  return isFinite(minX) ? [minX, minY, maxX, maxY] : null;
+}
+
+function forestAutoMap(v) {
+  const s = String(v ?? '').replace(/\s/g, '');
+  if (/준보전|준보/.test(s))                         return 'semi';
+  if (/공익/.test(s))                                return 'public';
+  if (/임업/.test(s))                                return 'timber';
+  if (/비산지|산지아님|산지외|해당없음|제외/.test(s)) return 'none';
+  return 'unset';
+}
+
+async function processForestShp(file) {
+  if (!shpResultRows.length || !_guyeokJsts) { showToast('⚠️ 먼저 구역계 편입 분석을 완료해주세요'); return; }
+
+  const logEl = document.getElementById('forestLogArea');
+  const barEl = document.getElementById('forestBar');
+  document.getElementById('forestProgress').style.display = 'block';
+  logEl.innerHTML = ''; barEl.style.width = '0%';
+  const log = m => { logEl.innerHTML += m + '<br>'; logEl.scrollTop = logEl.scrollHeight; };
+  const bar = p => { barEl.style.width = p + '%'; };
+
+  try {
+    if (typeof jsts === 'undefined') throw new Error('JSTS 라이브러리 로드 실패! 인터넷 연결 상태를 확인해주세요.');
+
+    log('▸ STEP 1  산지구분도 파일 읽는 중...');
+    bar(5);
+    const geojson = await parseShpZip(await file.arrayBuffer());
+    const total = geojson.features.length;
+    if (total === 0) throw new Error('산지구분도에 도형이 없습니다.');
+    if (isProjected(geojson) !== _shpIsProjected) {
+      throw new Error('좌표계가 연속지적도와 다릅니다. (한쪽은 투영좌표계, 다른 쪽은 경위도) 동일한 좌표계로 맞춰주세요.');
+    }
+    log(`  ✅ ${total.toLocaleString()}개 도형 읽음`);
+    bar(20);
+
+    log('▸ STEP 2  구역계 범위 내 도형 추리는 중...');
+    const reader = new jsts.io.GeoJSONReader();
+    const ze = _guyeokJsts.getEnvelopeInternal();
+    const zb = [ze.getMinX(), ze.getMinY(), ze.getMaxX(), ze.getMaxY()];
+    forestFeatures = [];
+    let cntBbox = 0;
+    for (let i = 0; i < total; i++) {
+      if (i % 300 === 0) { bar(20 + Math.round(i / total * 60)); await new Promise(r => setTimeout(r, 0)); }
+      const feat = geojson.features[i];
+      const bb = forestBBox(feat.geometry);
+      if (!bb || bb[2] < zb[0] || bb[0] > zb[2] || bb[3] < zb[1] || bb[1] > zb[3]) continue;
+      cntBbox++;
+      try {
+        const g = reader.read(feat.geometry).buffer(0);
+        if (!g || g.isEmpty() || !g.intersects(_guyeokJsts)) continue;
+        forestFeatures.push({ props: feat.properties || {}, jsts: g });
+      } catch (e) {}
+    }
+    log(`  BBox 통과 ${cntBbox.toLocaleString()} → 구역계와 실제 교차 ${forestFeatures.length.toLocaleString()}개`);
+    if (forestFeatures.length === 0) {
+      throw new Error(cntBbox === 0
+        ? '구역계 범위에 산지구분도가 없습니다. 좌표계가 다르거나 다른 지역 파일일 수 있습니다.'
+        : '구역계와 겹치는 산지구분도 도형이 없습니다.');
+    }
+
+    // 공간 인덱스
+    forestTree = null;
+    try {
+      const t = new jsts.index.strtree.STRtree();
+      forestFeatures.forEach(f => t.insert(f.jsts.getEnvelopeInternal(), f));
+      forestTree = t;
+    } catch (e) { forestTree = null; }
+
+    // 속성 필드 후보
+    forestFieldKeys = Object.keys(forestFeatures[0].props || {});
+    if (forestFieldKeys.length === 0) throw new Error('산지구분도에 속성(.dbf)이 없습니다. ZIP에 .dbf가 포함되어 있는지 확인해주세요.');
+    forestField = forestPickField();
+    forestBuildValues();
+    bar(100);
+    log(`  ✅ 구분 필드 자동 선택: <strong>${escHtml(forestField)}</strong>`);
+
+    document.getElementById('forestDropZone').classList.add('done');
+    document.getElementById('forestIcon').textContent  = '✅';
+    document.getElementById('forestTitle').textContent = `산지구분도 ${forestFeatures.length.toLocaleString()}개 도형 로드 완료`;
+    document.getElementById('forest-map-wrap').style.display = 'block';
+    document.getElementById('forest-opt-wrap').style.display = 'block';
+    renderForestMapping();
+    renderForestTargetInfo();
+    showToast('✅ 산지구분도 로드 완료 — 속성값 매핑을 확인해주세요');
+  } catch (err) {
+    log(`❌ 오류: ${err.message}`);
+    showToast('❌ 산지구분도 처리 실패: ' + err.message);
+    console.error(err);
+  }
+}
+
+// 값에 공익/임업/준보전 키워드가 가장 많은 필드를 구분 필드로 선택
+function forestPickField() {
+  let best = forestFieldKeys[0], bestScore = -1;
+  for (const k of forestFieldKeys) {
+    const uniq = new Set(forestFeatures.map(f => String(f.props[k] ?? '')));
+    if (uniq.size > 60) continue;
+    let score = 0;
+    uniq.forEach(v => { if (forestAutoMap(v) !== 'unset') score += 2; });
+    if (/산지|구분|MNTN|SANJI|FRST|CLS|GBN|DIV/i.test(k)) score += 1;
+    if (score > bestScore) { bestScore = score; best = k; }
+  }
+  return best;
+}
+
+function forestBuildValues() {
+  const m = new Map();
+  forestFeatures.forEach(f => {
+    const v = String(f.props[forestField] ?? '');
+    m.set(v, (m.get(v) || 0) + 1);
+  });
+  forestFieldValues = [...m.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 80)
+    .map(([value, count]) => ({ value, count, cls: forestAutoMap(value) }));
+}
+
+function onForestFieldChange(key) {
+  forestField = key;
+  forestBuildValues();
+  renderForestMapping();
+}
+
+function forestSetMap(i, cls) {
+  forestFieldValues[i].cls = cls;
+  renderForestMapping();
+}
+
+function renderForestMapping() {
+  const sel = document.getElementById('forestFieldSel');
+  sel.innerHTML = forestFieldKeys.map(k => `<option value="${escHtml(k)}"${k === forestField ? ' selected' : ''}>${escHtml(k)}</option>`).join('');
+  const unsetCnt = forestFieldValues.filter(v => v.cls === 'unset').length;
+  document.getElementById('forestFieldInfo').textContent =
+    `고유값 ${forestFieldValues.length}개` + (unsetCnt ? ` · 미지정 ${unsetCnt}개` : '');
+
+  const opt = (cur, val, label) => `<option value="${val}"${cur === val ? ' selected' : ''}>${label}</option>`;
+  document.getElementById('forestMapTable').innerHTML = `<table class="farm-stat-table forest-stat-table">
+    <thead><tr><th class="left">${escHtml(forestField)} 값</th><th>도형 수</th><th>분류 지정</th></tr></thead>
+    <tbody>
+      ${forestFieldValues.map((v, i) => `<tr>
+        <td class="left">${v.value === '' ? '<span style="color:var(--ink3)">(빈 값)</span>' : escHtml(v.value)}</td>
+        <td>${v.count.toLocaleString()}</td>
+        <td><select class="forest-map-select${v.cls === 'unset' ? ' unset' : ''}" onchange="forestSetMap(${i}, this.value)">
+          ${opt(v.cls, 'unset',  '— 선택 필요 —')}
+          ${opt(v.cls, 'public', '보전산지(공익용)')}
+          ${opt(v.cls, 'timber', '보전산지(임업용)')}
+          ${opt(v.cls, 'semi',   '준보전산지')}
+          ${opt(v.cls, 'none',   '산지 아님(제외)')}
+        </select></td>
+      </tr>`).join('')}
+    </tbody></table>`;
+  document.getElementById('forestRunBtn').disabled = unsetCnt > 0 || forestFeatures.length === 0;
+}
+
+// ─── 대상 필지 ─────────────────────────────────────────
+function getForestTargets() {
+  const inc = document.getElementById('forestIncludeOther')?.checked;
+  return shpResultRows.filter(r =>
+    r.jimok === '임' || (inc && r.jimok && !FARM_CONFIRMED_SET.has(r.jimok)));
+}
+function renderForestTargetInfo() {
+  const el = document.getElementById('forestTargetInfo');
+  if (!el) return;
+  const t = getForestTargets();
+  const forest = t.filter(r => r.jimok === '임');
+  const sum = a => Math.round(a.reduce((s, r) => s + getFarmBojeong(r), 0) * 10) / 10;
+  el.innerHTML = `대상 <strong>${t.length.toLocaleString()}필지</strong> · 보정면적 합계 <strong>${sum(t).toLocaleString()}㎡</strong>`
+    + (t.length !== forest.length ? ` <span style="color:var(--ink3)">(임야 ${forest.length.toLocaleString()}필지 + 기타 지목 ${(t.length - forest.length).toLocaleString()}필지)</span>` : '');
+}
+
+// ─── 면적 헬퍼 ─────────────────────────────────────────
+function forestAreaOf(g) {
+  try {
+    if (!g || g.isEmpty()) return 0;
+    if (_shpIsProjected) return g.getArea();
+    return turf.area({ type: 'Feature', geometry: getJstsWriter().write(g) });
+  } catch (e) { return 0; }
+}
+// total을 weights 비율대로 소수점 1자리로 배분 (마지막 조각이 오차 흡수 → 합계 유지)
+function forestAllocate(total, weights) {
+  if (weights.length === 1) return [total];
+  const out = []; let acc = 0;
+  for (let i = 0; i < weights.length - 1; i++) {
+    const v = Math.round(total * weights[i] * 10) / 10;
+    out.push(v); acc += v;
+  }
+  out.push(Math.round((total - acc) * 10) / 10);
+  return out;
+}
+
+// ─── 분류 실행 ─────────────────────────────────────────
+async function runForestClassify() {
+  if (!forestFeatures.length) { showToast('⚠️ 산지구분도를 먼저 업로드해주세요'); return; }
+  if (forestFieldValues.some(v => v.cls === 'unset')) { showToast('⚠️ 미지정 속성값의 분류를 선택해주세요'); return; }
+
+  const btn = document.getElementById('forestRunBtn');
+  btn.disabled = true;
+  const logEl = document.getElementById('forestLogArea');
+  const barEl = document.getElementById('forestBar');
+  document.getElementById('forestProgress').style.display = 'block';
+  logEl.innerHTML = ''; barEl.style.width = '0%';
+  const log = m => { logEl.innerHTML += m + '<br>'; logEl.scrollTop = logEl.scrollHeight; };
+
+  try {
+    const reader = getJstsReader();
+    const clsOf = new Map(forestFieldValues.map(v => [v.value, v.cls]));
+    const targets = getForestTargets();
+    log(`▸ 교차분석 시작: 대상 ${targets.length.toLocaleString()}필지`);
+
+    // PNU → 연속지적도 원본 geometry
+    const geomByPnu = new Map();
+    shpStep1Rows.forEach(s => {
+      const k = String(s.pnu || '').padStart(19, '0');
+      if (!geomByPnu.has(k)) geomByPnu.set(k, []);
+      geomByPnu.get(k).push(s);
+    });
+
+    forestResultRows = [];
+    let cntSplit = 0, cntUncls = 0, cntFail = 0;
+
+    for (let i = 0; i < targets.length; i++) {
+      if (i % 20 === 0) {
+        barEl.style.width = Math.round(i / targets.length * 100) + '%';
+        await new Promise(r => setTimeout(r, 0));
+      }
+      const r = targets[i];
+      try {
+        const cands = geomByPnu.get(String(r.pnu || '').padStart(19, '0')) || [];
+        const src = cands.find(c => c.jijuArea === r.jijuArea) || cands[0];
+        if (!src || !src.geometry) { cntFail++; continue; }
+
+        // 편입 부분만 (필지 ∩ 구역계)
+        const parcel = reader.read(src.geometry).buffer(0);
+        const piece  = parcel.intersection(_guyeokJsts);
+        const aTotal = forestAreaOf(piece);
+        if (aTotal < FOREST_MIN_AREA) { cntFail++; continue; }
+
+        // 산지구분별 교차 (같은 구분은 union)
+        const env = piece.getEnvelopeInternal();
+        const hits = forestTree ? forestTree.query(env) : forestFeatures;
+        const clsGeom = {};
+        for (const f of hits) {
+          const cls = clsOf.get(String(f.props[forestField] ?? ''));
+          if (!FOREST_REAL.includes(cls)) continue;
+          if (!f.jsts.getEnvelopeInternal().intersects(env)) continue;
+          let inter;
+          try { inter = piece.intersection(f.jsts); }
+          catch (e) { try { inter = piece.buffer(0).intersection(f.jsts.buffer(0)); } catch (e2) { continue; } }
+          if (!inter || inter.isEmpty()) continue;
+          clsGeom[cls] = clsGeom[cls] ? clsGeom[cls].union(inter) : inter;
+        }
+
+        const pieces = [];
+        let sumC = 0;
+        for (const key of FOREST_REAL) {
+          if (!clsGeom[key]) continue;
+          const a = forestAreaOf(clsGeom[key]);
+          if (a >= FOREST_MIN_AREA) { pieces.push({ key, area: a }); sumC += a; }
+        }
+        const rest = aTotal - sumC;
+        if (rest >= FOREST_MIN_AREA || pieces.length === 0) pieces.push({ key: 'unclassified', area: Math.max(rest, 0) || aTotal });
+
+        const denom   = pieces.reduce((s, p) => s + p.area, 0);
+        const weights = pieces.map(p => p.area / denom);
+        const pe = forestAllocate(r.pyeonipArea, weights);
+        const bo = forestAllocate(getFarmBojeong(r), weights);
+        pieces.forEach((p, k) => {
+          forestResultRows.push({ ...r, forestKey: p.key, pyeonipPiece: pe[k], bojeongPiece: bo[k], splitIdx: k + 1, splitCnt: pieces.length });
+        });
+        if (pieces.length > 1) cntSplit++;
+        if (pieces.some(p => p.key === 'unclassified')) cntUncls++;
+      } catch (e) { cntFail++; console.error(e); }
+    }
+
+    barEl.style.width = '100%';
+    log(`  ✅ 완료: ${forestResultRows.length.toLocaleString()}행 (복수 구분 걸침 ${cntSplit}필지 · 미분류 포함 ${cntUncls}필지 · 처리 실패 ${cntFail}필지)`);
+    showToast(`✅ 산지 분류 완료: ${forestResultRows.length}행`);
+    showForestSubB();
+  } catch (err) {
+    log(`❌ 오류: ${err.message}`);
+    showToast('❌ 산지 분류 실패: ' + err.message);
+    console.error(err);
+  } finally {
+    btn.disabled = forestFieldValues.some(v => v.cls === 'unset');
+  }
+}
+
+// ─── 결과 렌더 ─────────────────────────────────────────
+function renderForestResult() {
+  renderForestTable1();
+  renderForestResultTable();
+}
+
+function renderForestTable1() {
+  const el = document.getElementById('forest-table1');
+  const note = document.getElementById('forest-table1-note');
+  const fmt = a => (Math.round(a * 10) / 10).toLocaleString();
+  const stat = {};
+  FOREST_ORDER.forEach(k => stat[k] = { pnus: new Set(), area: 0 });
+  const allPnus = new Set();
+  let totalArea = 0, splitParcels = new Set();
+  forestResultRows.forEach(r => {
+    const s = stat[r.forestKey];
+    s.pnus.add(r.pnu); s.area += r.bojeongPiece;
+    allPnus.add(r.pnu); totalArea += r.bojeongPiece;
+    if (r.splitCnt > 1) splitParcels.add(r.pnu);
+  });
+  const pct = a => totalArea > 0 ? (a / totalArea * 100).toFixed(1) : '0.0';
+  const line = k => {
+    const d = FOREST_CLASS_DEF[k], s = stat[k];
+    return `<tr><td class="left">${d.group}</td><td class="left">${d.label}</td><td>${s.pnus.size.toLocaleString()}필지</td><td>${fmt(s.area)}</td><td>${pct(s.area)}%</td></tr>`;
+  };
+  const conserveArea = stat.public.area + stat.timber.area;
+  const conservePn   = new Set([...stat.public.pnus, ...stat.timber.pnus]).size;
+  el.innerHTML = `<table class="farm-stat-table forest-stat-table">
+    <thead><tr><th class="left">대분류</th><th class="left">세분류</th><th>필지 수</th><th>편입면적 보정(㎡)</th><th>비율</th></tr></thead>
+    <tbody>
+      ${line('public')}${line('timber')}
+      <tr style="background:var(--bg);font-weight:700"><td class="left" colspan="2">보전산지 소계</td><td>${conservePn.toLocaleString()}필지</td><td>${fmt(conserveArea)}</td><td>${pct(conserveArea)}%</td></tr>
+      ${line('semi')}${line('unclassified')}
+      <tr class="farm-total"><td class="left" colspan="2">합계</td><td>${allPnus.size.toLocaleString()}필지</td><td>${fmt(totalArea)}</td><td>100%</td></tr>
+    </tbody></table>`;
+  note.textContent = splitParcels.size
+    ? `※ 복수의 산지구분에 걸친 ${splitParcels.size}필지는 구분별로 나뉘어 각 구분의 필지 수에 중복 집계됩니다. 합계의 필지 수는 중복을 제외한 값입니다.`
+    : '';
+}
+
+function renderForestResultTable() {
+  const tbody = document.getElementById('forest-result-body');
+  if (forestResultRows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="14" style="padding:40px;text-align:center;color:var(--ink3)">분류된 산지 없음</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = forestResultRows.map((r, i) => {
+    const d = FOREST_CLASS_DEF[r.forestKey];
+    const gubunBadge = r.gubun === '완전편입'
+      ? `<span class="status-badge s-완편">완전편입</span>`
+      : `<span class="status-badge s-일편">부분편입</span>`;
+    return `<tr>
+      <td class="td-mono" style="font-size:10px">${escHtml(r.pnu)}</td>
+      <td class="td-mono">${i + 1}</td>
+      <td>${escHtml(r.sido)}</td><td>${escHtml(r.sigungu)}</td><td>${escHtml(r.emd)}</td>
+      <td>${escHtml(r.daejang)}</td>
+      <td class="td-mono">${escHtml(r.jibun)}</td>
+      <td>${escHtml(r.jimok)}</td>
+      <td class="td-mono td-right">${r.jijuArea.toLocaleString()}</td>
+      <td class="td-mono td-right">${r.pyeonipPiece.toLocaleString()}</td>
+      <td class="td-mono td-right">${(Math.round(r.bojeongPiece * 10) / 10).toLocaleString()}</td>
+      <td>${gubunBadge}</td>
+      <td><span class="farm-class-badge" style="background:${d.bg};color:${d.color}">${d.full}</span></td>
+      <td style="font-size:11px;color:var(--ink3)">${r.splitCnt > 1 ? `분할 ${r.splitIdx}/${r.splitCnt}` : ''}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ─── 산지 엑셀 다운로드 ───────────────────────────────
+// 시트: ① 전체 산지편입조서 ② 보전산지(공익용) ③ 보전산지(임업용) ④ 준보전산지 ⑤ 미분류
+function exportForestExcel() {
+  if (!forestResultRows || forestResultRows.length === 0) { showToast('⚠️ 데이터가 없습니다'); return; }
+
+  const BASE_HEADS  = ['PNU','연번','시도','시군구','읍면동','대장구분','지번','지목',
+                       '필지구적면적(㎡)','편입구적면적(㎡)','편입면적 보정(㎡)','편입구분'];
+  const BASE_WIDTHS = [22, 6, 12, 14, 14, 8, 12, 6, 14, 14, 14, 10];
+  const LD_FIELDS = (typeof ldLinkSelectedFields !== 'undefined') ? ldLinkSelectedFields : [];
+  const LD_HEADS  = LD_FIELDS.map(f => f.label);
+  const LD_WIDTHS = LD_FIELDS.map(() => 16);
+  const FOREST_HEADS  = ['산지구분', '대분류', '분할여부'];
+  const FOREST_WIDTHS = [20, 12, 12];
+  const ALL_HEADS  = [...BASE_HEADS, ...LD_HEADS, ...FOREST_HEADS];
+  const ALL_WIDTHS = [...BASE_WIDTHS, ...LD_WIDTHS, ...FOREST_WIDTHS];
+  const NUM_KEYS = new Set(['area', 'price', 'pyeonip']);
+  const NUM_COLS = new Set(['필지구적면적(㎡)','편입구적면적(㎡)','편입면적 보정(㎡)','공부상면적(㎡)','공시지가(원/㎡)']);
+
+  function buildRow(r, serialNo) {
+    const pnu   = String(r.pnu || '').padStart(19, '0');
+    const extra = (typeof ldLinkExtra !== 'undefined' ? ldLinkExtra[pnu] : null) || {};
+    const ldVals = LD_FIELDS.map(f => {
+      const v = extra[f.key] ?? '';
+      return NUM_KEYS.has(f.key) && v !== '' ? Number(String(v).replace(/,/g, '')) : v;
+    });
+    const d = FOREST_CLASS_DEF[r.forestKey];
+    return [
+      pnu, serialNo, r.sido, r.sigungu, r.emd, r.daejang, r.jibun, r.jimok,
+      r.jijuArea, r.pyeonipPiece, Math.round(r.bojeongPiece * 10) / 10, r.gubun,
+      ...ldVals,
+      d.full, d.group, r.splitCnt > 1 ? `분할 ${r.splitIdx}/${r.splitCnt}` : '',
+    ];
+  }
+
+  function makeSheet(dataRows) {
+    const ws = XLSX.utils.aoa_to_sheet([ALL_HEADS, ...dataRows]);
+    ws['!cols'] = ALL_WIDTHS.map(w => ({ wch: w }));
+    ws['!autofilter'] = { ref: `A1:${XLSX.utils.encode_col(ALL_HEADS.length - 1)}1` };
+    ws['!freeze'] = { xSplit: 0, ySplit: 1, topLeftCell: 'A2', activePane: 'bottomLeft' };
+    for (let c = 0; c < ALL_HEADS.length; c++) {
+      const addr = XLSX.utils.encode_cell({ r: 0, c });
+      if (!ws[addr]) continue;
+      ws[addr].s = {
+        font:      { bold: true, color: { rgb: 'FFFFFF' }, sz: 10 },
+        fill:      { patternType: 'solid', fgColor: { rgb: '14532D' } },
+        alignment: { horizontal: 'center', vertical: 'center', wrapText: false },
+        border: {
+          top:    { style: 'thin', color: { rgb: '888888' } },
+          bottom: { style: 'thin', color: { rgb: '888888' } },
+          left:   { style: 'thin', color: { rgb: '888888' } },
+          right:  { style: 'thin', color: { rgb: '888888' } },
+        },
+      };
+    }
+    ALL_HEADS.forEach((h, c) => {
+      if (!NUM_COLS.has(h)) return;
+      for (let row = 1; row <= dataRows.length; row++) {
+        const addr = XLSX.utils.encode_cell({ r: row, c });
+        if (!ws[addr]) continue;
+        ws[addr].s = { alignment: { horizontal: 'right' }, numFmt: '#,##0.0' };
+      }
+    });
+    return ws;
+  }
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, makeSheet(forestResultRows.map((r, i) => buildRow(r, i + 1))), '전체 산지편입조서');
+  const counts = {};
+  FOREST_ORDER.forEach(k => {
+    const src = forestResultRows.filter(r => r.forestKey === k);
+    counts[k] = src.length;
+    XLSX.utils.book_append_sheet(wb, makeSheet(src.map((r, i) => buildRow(r, i + 1))), FOREST_CLASS_DEF[k].full.slice(0, 31));
+  });
+
+  const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  XLSX.writeFile(wb, `산지편입조서_${today}.xlsx`, { cellStyles: true });
+  showToast(`📥 산지조서 다운로드 완료! 공익용 ${counts.public} · 임업용 ${counts.timber} · 준보전 ${counts.semi} · 미분류 ${counts.unclassified}`);
 }
 </script>
 </body>
