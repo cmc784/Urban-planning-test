@@ -1593,10 +1593,16 @@ function parsePNUInfo(pnu) {
   // bjd_data.js (window.BJD) 활용
   let sido = '', sigungu = '', emd = '';
   if (BJD && BJD.m && BJD.m[bjdCode]) {
-    const [si, sg, em] = BJD.m[bjdCode];
+    const [si, sg, em, riRaw] = BJD.m[bjdCode];
     sido    = si >= 0 ? BJD.s[si]  : '';
     sigungu = sg >= 0 ? BJD.sg[sg] : '';
     emd     = em >= 0 ? BJD.e[em]  : '';
+    // 리 단위: 읍·면 소속 리는 "백암면 근창리" 형태로 읍면동 칸에 함께 표기
+    let ri = '';
+    if (typeof riRaw === 'string') ri = riRaw;
+    else if (typeof riRaw === 'number' && riRaw >= 0 && BJD.r) ri = BJD.r[riRaw] || '';
+    ri = String(ri || '').trim();
+    if (ri && ri !== emd && !emd.endsWith(ri)) emd = emd ? `${emd} ${ri}` : ri;
   } else {
     // fallback: 시도코드만
     const SIDO_FB = {'11':'서울특별시','26':'부산광역시','27':'대구광역시','28':'인천광역시',
@@ -2711,7 +2717,7 @@ function ldLinkApply() {
 
     if (sidoParts.length)    sido    = sidoParts.join(' ');
     if (sigunguParts.length) sigungu = sigunguParts.join(' ');
-    if (emdParts.length)     emd     = emdParts[emdParts.length - 1]; // 마지막(가장 세분화된) 단위
+    if (emdParts.length)     emd     = emdParts.join(' '); // 읍·면·동 + 리 (예: 백암면 근창리)
 
     return { sido, sigungu, emd };
   }
@@ -3090,7 +3096,7 @@ function parsePNUCode(raw) {
   const addr = lookupBJD(s);
 
   // 행정구역 full string
-  const haengjeong = [addr.sido, addr.sigungu, addr.emd].filter(Boolean).join(' ');
+  const haengjeong = [addr.sido, addr.sigungu, addr.emd, addr.ri].filter(Boolean).join(' ');
 
   return {
     pnu: s,
