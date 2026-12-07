@@ -127,8 +127,8 @@ table.t tr.flag td { background:var(--red-light); }
       </div>
       <div>
         <div class="opt-label">검출할 글꼴 이름 (쉼표로 구분)</div>
-        <div class="opt-hint">글꼴 이름이 이 키워드로 <strong>시작</strong>하면 표시합니다. 기본값은 HY 계열(HY견고딕, HYGoThic 등)입니다.</div>
-        <input type="text" id="fontKeys" value="HY, 한양">
+        <div class="opt-hint">글꼴 이름이 이 키워드로 <strong>시작</strong>하면 표시합니다. 기본값은 HY 계열입니다 (HY견고딕, HYGoThic, 그리고 한컴오피스 HY 글꼴 파일명인 H2mjrE·H2hdrM 등은 <strong>H2</strong>로 잡습니다).</div>
+        <input type="text" id="fontKeys" value="HY, 한양, H2">
         <div class="opt-label" style="margin-top:14px">오타 검출 민감도</div>
         <div class="opt-hint">높을수록 더 많이 잡지만 오탐도 늘어납니다.</div>
         <select id="sens">
@@ -137,6 +137,11 @@ table.t tr.flag td { background:var(--red-light); }
           <option value="low">느슨 (확실한 것만)</option>
         </select>
       </div>
+    </div>
+    <div style="margin-top:16px">
+      <div class="opt-label">추가 용어 사전 (선택, 공백·줄바꿈으로 구분)</div>
+      <div class="opt-hint">기본 내장된 도시계획·고시도면 용어(도시관리계획, 지구단위계획구역, 유효함 등)에 더해, <strong>우리 사업에서 쓰는 지명·시설명·부서명</strong>을 넣어두면 그 용어와 한 글자 다른 단어를 오타로 잡고, 사전에 있는 용어는 오탐에서 제외합니다. 이 브라우저에 저장됩니다.</div>
+      <textarea id="glossText" style="min-height:64px" placeholder="예) 남양주시 동부엔지니어링 외미음취락 완충녹지" oninput="try{localStorage.setItem('pdfcheck_gloss',this.value)}catch(e){}"></textarea>
     </div>
     <div style="margin-top:16px;display:flex;gap:8px;align-items:center">
       <button class="btn" id="runBtn" onclick="runChecks()" disabled>🔍 검수 실행</button>
@@ -193,6 +198,7 @@ let currentTab = 'font';
 let typoFilter = '';
 
 const $ = id => document.getElementById(id);
+try { const g = localStorage.getItem('pdfcheck_gloss'); if (g) window.addEventListener('DOMContentLoaded', () => { $('glossText').value = g; }); } catch (e) {}
 const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2600); }
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -459,9 +465,13 @@ async function runChecks() {
 
     const fonts = analyzeFonts(fontKeys);
     const issues = [];
+    const userGloss = $('glossText').value.split(/\s+/).map(t => t.trim()).filter(Boolean);
     checkRefs(refs, issues);
+    checkDates(issues);
+    checkNoticeNo(issues);
+    checkGlossary(refs, userGloss, issues);
     checkPhraseVariants(opt, refs, issues);
-    checkWordVariants(opt, refs, issues);
+    checkWordVariants(opt, refs, issues, userGloss);
     checkUnits(issues);
     checkChars(issues);
     issues.sort((a, b) => (a.level - b.level) || (a.page - b.page));
@@ -473,6 +483,13 @@ async function runChecks() {
 }
 
 // ─── 글꼴 ──────────────────────────────────────────────
+const HY_FILE_HINTS = { h2mjre: 'HY견명조', h2hdrm: 'HY헤드라인M', h2mjsm: 'HY신명조', h2gtre: 'HY견고딕', h2gtrm: 'HY중고딕', h2mkpb: 'HY목각파임B' };
+function hyHint(name) {
+  const l = name.toLowerCase();
+  if (HY_FILE_HINTS[l]) return `${HY_FILE_HINTS[l]} (HY 글꼴 파일명으로 추정)`;
+  if (/^h2[a-z]{3,6}$/i.test(name)) return 'HY 글꼴 파일명 형식으로 추정';
+  return '';
+}
 function fontMatches(nm, keys) {
   const low = nm.toLowerCase();
   return keys.some(k => /^[A-Z0-9]+$/.test(k) ? nm.startsWith(k) : low.includes(k.toLowerCase()));
@@ -489,6 +506,7 @@ function analyzeFonts(keys) {
     const flag = fontMatches(nm, keys);
     list.push({
       name: nm, flag, pages: [...rec.pages].sort((a, b) => a - b),
+      hint: hyHint(nm),
       embedded: rec.notEmb === 0 ? '포함' : (rec.emb === 0 ? '미포함' : '일부 포함'),
       subset: rec.subset, type3: rec.type3,
     });
@@ -544,16 +562,18 @@ function checkPhraseVariants(opt, refs, issues) {
   const map = new Map(); // text → {pages:Set, first}
   for (const pg of docData.pages) for (const s of pg.segs) {
     const t = s.text;
-    if (t.length < 4 || t.length > 70) continue;
-    if ((t.match(/[가-힣]/g) || []).length < 2) continue;
+    if (t.length < (N < 4 ? 7 : 4) || t.length > 70) continue;
+    if ((t.match(/[가-힣]/g) || []).length < (N < 4 ? 4 : 2)) continue;
     let r = map.get(t); if (!r) { r = { pages: new Set(), segs: [] }; map.set(t, r); }
     r.pages.add(pg.no); r.segs.push(s);
   }
-  const minPages = N < 4 ? 2 : Math.max(3, Math.ceil(N * opt.phraseCommonPct));
+  const short = N < 4;   // 1~3쪽짜리 문서는 '쪽 수' 대신 '반복 횟수'로 비교
+  const minPages = Math.max(3, Math.ceil(N * opt.phraseCommonPct));
   const common = [], rare = [];
   for (const [t, r] of map) {
-    if (r.pages.size >= minPages) common.push([t, r]);
-    else if (r.pages.size <= 2) rare.push([t, r]);
+    const cnt = short ? r.segs.length : r.pages.size;
+    if (cnt >= (short ? 2 : minPages)) common.push([t, r]);
+    else if (cnt <= (short ? 1 : 2)) rare.push([t, r]);
   }
   if (!common.length) return;
   const refSet = new Set(refs.map(nospace));
@@ -572,19 +592,20 @@ function checkPhraseVariants(opt, refs, issues) {
 }
 
 // ─── 비슷한 단어 (한 글자 차이) ────────────────────────
-function checkWordVariants(opt, refs, issues) {
+function checkWordVariants(opt, refs, issues, userGloss = []) {
   const cnt = new Map(), where = new Map();
   for (const pg of docData.pages) for (const s of pg.segs) {
-    for (const w of (s.text.match(/[가-힣]{2,}/g) || [])) {
+    for (const w of (compactSpaced(s.text).match(/[가-힣]{2,}/g) || [])) {
       cnt.set(w, (cnt.get(w) || 0) + 1);
       if (!where.has(w)) where.set(w, []);
       const arr = where.get(w);
       if (arr.length < 4 && arr[arr.length - 1] !== s) arr.push(s);
     }
   }
+  const commonMin = docData.numPages < 4 ? Math.min(opt.commonMin, 3) : opt.commonMin;
   const common = [], rare = [];
-  for (const [w, n] of cnt) { if (n >= opt.commonMin) common.push([w, n]); else if (n <= opt.rareMax) rare.push([w, n]); }
-  const refText = refs.join('');
+  for (const [w, n] of cnt) { if (n >= commonMin) common.push([w, n]); else if (n <= opt.rareMax) rare.push([w, n]); }
+  const refText = refs.join('') + ' ' + userGloss.join(' ');
   const byLen = new Map();
   common.forEach(([w, n]) => { const a = byLen.get(w.length) || []; a.push([w, n]); byLen.set(w.length, a); });
   for (const [w, n] of rare) {
@@ -605,6 +626,185 @@ function checkWordVariants(opt, refs, issues) {
       }
     }
     if (best) for (const s of where.get(w)) issues.push({ level: 2, type: '유사 단어(오타 의심)', page: s.page, text: w, suggest: best.c, note: `"${best.c}" ${best.cn}회 vs "${w}" ${n}회`, ctx: s.text, bbox: s.bbox });
+  }
+}
+
+// ─── 공백으로 벌어진 글자 합치기 ("완 충 녹 지" → "완충녹지") ──
+function compactSpaced(text) {
+  const out = []; let run = '';
+  for (const t of text.split(/\s+/)) {
+    if (/^[가-힣]$/.test(t)) { run += t; continue; }
+    if (run) { out.push(run); run = ''; }
+    out.push(t);
+  }
+  if (run) out.push(run);
+  return out.join(' ');
+}
+
+// ═══════════════════════════════════════════════════════
+// 날짜 검증 — "12월 116일", "13월 5일", "2월 30일" 등
+// ═══════════════════════════════════════════════════════
+const daysIn = (y, m) => [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+function checkDates(issues) {
+  const found = [];   // {seg, page, y, mo, d, text, kind}
+  const re1 = /(\d{4})\s*년\s*(\d{1,4})\s*월\s*(\d{1,4})\s*일/g;
+  const re2 = /(?<!\d)((?:19|20)\d{2})\s*[.\-\/]\s*(\d{1,4})\s*[.\-\/]\s*(\d{1,4})(?!\d)/g;
+  const re3 = /(?<!\d)(\d{1,4})\s*월\s*(\d{1,4})\s*일/g;
+  for (const pg of docData.pages) for (const s of pg.segs) {
+    let t = s.text;
+    for (const m of t.matchAll(re1)) found.push({ seg: s, page: pg.no, y: m[1], mo: m[2], d: m[3], text: m[0] });
+    for (const m of t.matchAll(re2)) found.push({ seg: s, page: pg.no, y: m[1], mo: m[2], d: m[3], text: m[0] });
+    const rest = t.replace(re1, ' ');
+    for (const m of rest.matchAll(re3)) found.push({ seg: s, page: pg.no, y: null, mo: m[1], d: m[2], text: m[0] });
+    const mm = s.text.match(/^\s*(\d{1,4})\s*([일월])\s*$/);
+    if (mm) found.push({ seg: s, page: pg.no, y: null, mo: mm[2] === '월' ? mm[1] : null, d: mm[2] === '일' ? mm[1] : null, text: mm[0].trim() });
+  }
+  const okDay = (y, mo, d) => d >= 1 && d <= (mo >= 1 && mo <= 12 ? daysIn(y || 2024, mo) : 31);
+  const validDates = new Map(), validDays = new Map(), validMonths = new Map();
+  for (const f of found) {
+    const y = f.y ? +f.y : null, mo = f.mo === null ? null : +f.mo, d = f.d === null ? null : +f.d;
+    f.badMonth = mo !== null && !(mo >= 1 && mo <= 12);
+    f.badDay = d !== null && !(f.badMonth ? (d >= 1 && d <= 31) : okDay(y, mo, d));
+    f.badYear = y !== null && !(y >= 1950 && y <= 2100);
+    f.bad = f.badMonth || f.badDay || f.badYear;
+    if (!f.bad) {
+      if (y && mo && d) validDates.set(`${y}-${mo}-${d}`, (validDates.get(`${y}-${mo}-${d}`) || 0) + 1);
+      if (d) validDays.set(d, (validDays.get(d) || 0) + 1);
+      if (mo) validMonths.set(mo, (validMonths.get(mo) || 0) + 1);
+    }
+  }
+  // 숫자 하나를 지워서 올바른 값이 되는 후보 (116 → 16, 11)
+  const fix = (numStr, isValid, prefer) => {
+    const c = new Set();
+    for (let i = 0; i < numStr.length; i++) { const v = numStr.slice(0, i) + numStr.slice(i + 1); if (v && isValid(+v)) c.add(+v); }
+    const arr = [...c];
+    return arr.sort((a, b) => (prefer.get(b) || 0) - (prefer.get(a) || 0))[0];
+  };
+  const seen = new Set();
+  for (const f of found) {
+    if (!f.bad) continue;
+    const key = f.page + '|' + f.text + '|' + f.seg.bbox.join(',');
+    if (seen.has(key)) continue; seen.add(key);
+    const reasons = [];
+    let sug = f.text;
+    if (f.badMonth) {
+      reasons.push(`월 "${f.mo}"은(는) 1~12 범위를 벗어남`);
+      const c = fix(f.mo, v => v >= 1 && v <= 12, validMonths);
+      if (c) sug = sug.replace(new RegExp(`(?<!\\d)${f.mo}(?=\\s*월)`), String(c));
+    }
+    if (f.badDay) {
+      const lim = f.badMonth ? 31 : daysIn(f.y ? +f.y : 2024, +f.mo || 1);
+      reasons.push(f.mo !== null && !f.badMonth ? `${+f.mo}월에는 "${f.d}일"이 없음 (1~${lim}일)` : `일 "${f.d}"은(는) 1~31 범위를 벗어남`);
+      const c = fix(f.d, v => v >= 1 && v <= lim, validDays);
+      if (c) sug = sug.replace(new RegExp(`${f.d}(?!.*\\d)`), String(c));
+    }
+    if (f.badYear) reasons.push(`연도 "${f.y}"이(가) 비정상 범위`);
+    issues.push({ level: 1, type: '날짜 오류', page: f.page, text: f.text, suggest: sug !== f.text ? sug : '', note: reasons.join(' · '), ctx: f.seg.text, bbox: f.seg.bbox });
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// 고시번호 일관성 — 번호가 다르거나 표기 형식이 제각각인 경우
+// ═══════════════════════════════════════════════════════
+function checkNoticeNo(issues) {
+  const hits = [];
+  for (const pg of docData.pages) for (const s of pg.segs) {
+    if (!/고시|공고/.test(s.text)) continue;
+    for (const m of s.text.matchAll(/(제\s*)?(\d{4})\s*-\s*(\d{1,5})\s*호/g)) {
+      hits.push({ page: pg.no, seg: s, num: `${m[2]}-${+m[3]}`, sig: (m[1] ? '"제" 있음' : '"제" 없음') + (/\d\s+-|-\s+\d/.test(m[0]) ? ', 하이픈 앞뒤 공백' : ''), text: m[0] });
+    }
+  }
+  if (hits.length < 2) return;
+  const group = (key) => { const g = new Map(); hits.forEach(h => { const k = key(h); if (!g.has(k)) g.set(k, []); g.get(k).push(h); }); return [...g.entries()].sort((a, b) => b[1].length - a[1].length); };
+  const byNum = group(h => h.num);
+  if (byNum.length > 1) {
+    for (const [num, arr] of byNum.slice(1)) for (const h of arr)
+      issues.push({ level: 1, type: '고시번호 불일치', page: h.page, text: h.text, suggest: byNum[0][0] + '호', note: `이 문서의 다른 고시번호(${byNum[0][0]}, ${byNum[0][1].length}곳)와 번호가 다름`, ctx: h.seg.text, bbox: h.seg.bbox });
+    return;
+  }
+  const bySig = group(h => h.sig);
+  if (bySig.length > 1) {
+    const sigs = bySig.map(([k, a]) => `${k} ${a.length}곳`).join(' / ');
+    for (const [sig, arr] of bySig.slice(1)) {
+      const h = arr[0];
+      issues.push({ level: 3, type: '고시번호 표기 형식 상이', page: h.page, text: h.text, suggest: bySig[0][1][0].text, note: `같은 번호가 ${bySig.length}가지 형식으로 적힘 — ${sigs}`, ctx: h.seg.text, bbox: h.seg.bbox });
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// 용어 사전 — 사전의 용어와 한 글자만 다른 단어 (도시광리계획 → 도시관리계획)
+// ═══════════════════════════════════════════════════════
+const BUILTIN_GLOSSARY = `
+도시관리계획 도시군관리계획 도시기본계획 도시계획 도시계획시설 도시계획시설사업 도시개발사업 도시개발구역 도시재생 도시재정비
+지구단위계획 지구단위계획구역 개발제한구역 시가화조정구역 수산자원보호구역 도시자연공원구역 입지규제최소구역
+용도지역 용도지구 용도구역 도시지역 관리지역 농림지역 자연환경보전지역 주거지역 상업지역 공업지역 녹지지역
+전용주거지역 일반주거지역 준주거지역 제1종전용주거지역 제2종전용주거지역 제1종일반주거지역 제2종일반주거지역 제3종일반주거지역
+중심상업지역 일반상업지역 근린상업지역 유통상업지역 전용공업지역 일반공업지역 준공업지역
+보전녹지지역 생산녹지지역 자연녹지지역 보전관리지역 생산관리지역 계획관리지역
+경관지구 고도지구 방화지구 방재지구 보호지구 취락지구 개발진흥지구 특정용도제한지구 복합용도지구 취락지역
+기반시설 교통시설 공간시설 공공공지 유통업무설비 수도공급설비 전기공급설비 가스공급설비 열공급설비 방송통신시설 공공청사
+문화시설 체육시설 연구시설 사회복지시설 공공직업훈련시설 청소년수련시설 보건위생시설 환경기초시설 폐기물처리시설 하수처리시설 하수도
+자동차정류장 철도 항만 공항 유수지 저수지 주차장 종합의료시설 장례시설 도축장
+초등학교 중학교 고등학교 대학교 유치원 어린이공원 근린공원 소공원 완충녹지 경관녹지 연결녹지 문화공원 수변공원 묘지공원 체육공원
+소로 중로 대로 광로 국도 지방도 고속국도 보행자전용도로 자전거전용도로
+지형도면 지형도면고시 지형도면고시도 지형도 지적도 연속지적도 임야도 토지이용계획 토지이용계획도 토지이용계획확인서
+고시 고시번호 고시일자 고시년도 고시문 공고 결정 결정권자 지정 지정일자 지정권자 지정번호 변경 변경결정 신설 폐지 존치 해제 입안 입안권자 입안일자
+작성 작성자 작성년월일 작성일자 확인 확인자 확인인 발행자 저작권 저작권소유 담당 담당자 팀장 과장 직위 직명 성명 소속
+도시정책과 도시계획과 도시개발과 도시재생과 건축과 토지정보과 지적과 허가민원과 지역지구명 도면표시번호 도면번호 도면명
+축척 방위 범례 행정구역 지번 지목 면적 비고 구분 위치 현황 시설명 사업명 사업구역 사업지구 계획구역 대상지 대상구역
+상기도면 상기도면은 금회 금회변경 변경부분 유효함 유효 한하여 기재사항 본도면 구역계 편입 편입토지 저촉 저촉부분 접합 접합부 이격거리 폭원 연장 노선 노선번호 노선명
+국토의계획및이용에관한법률 시행령 시행규칙 토지이용규제기본법 건축법 도시개발법 도시공원및녹지등에관한법률 도로법 하천법 산지관리법 농지법
+관련법령 근거법령 관계법령 고시문서 결정문 결정조서 결정도 결정사유 조서 도면 지구 구역 시설 계획선 경계선 경계 지적선 행정경계
+남양주시 경기도 서울특별시 인천광역시 부산광역시 대구광역시 광주광역시 대전광역시 울산광역시 세종특별자치시 강원특별자치도 충청북도 충청남도 전북특별자치도 전라남도 경상북도 경상남도 제주특별자치도
+`.split(/\s+/).filter(t => t.length >= 2);
+
+const JOSA_SUFFIX = ['에서', '으로', '에게', '까지', '부터', '이다', '은', '는', '이', '가', '을', '를', '의', '에', '와', '과', '로', '도', '만', '및', '등'];
+
+function checkGlossary(refs, userGloss, issues) {
+  const terms = new Set(BUILTIN_GLOSSARY);
+  userGloss.forEach(t => terms.add(t));
+  refs.forEach(r => (r.match(/[가-힣]{2,}/g) || []).forEach(w => terms.add(w)));
+  const list = [...terms].filter(t => /^[가-힣]{3,}$/.test(t));
+  const reported = new Map();
+
+  for (const pg of docData.pages) for (const s of pg.segs) {
+    const text = compactSpaced(s.text);
+    // 숫자·한글 바로 뒤에서 시작하는 조각(예: '제1종일반주거지역'의 '종일반주거지역')은 단어의 일부이므로 제외
+    for (const tok of (text.match(/(?<![0-9가-힣])[가-힣]{3,}/g) || [])) {
+      if (terms.has(tok)) continue;
+      const stems = [tok];
+      for (const j of JOSA_SUFFIX) if (tok.length - j.length >= 3 && tok.endsWith(j)) stems.push(tok.slice(0, -j.length));
+      if (stems.some(x => terms.has(x))) continue;
+
+      let best = null;
+      for (const stem of stems) {
+        for (const T of list) {
+          let hit = false;
+          if (Math.abs(stem.length - T.length) <= 1) {
+            if (lev(stem, T, 1) !== 1) continue;
+            // 복합어(도시계획 + 시설)처럼 한쪽이 다른 쪽을 포함하면 오타가 아님
+            if (stem.length !== T.length && (stem.startsWith(T) || stem.endsWith(T) || T.startsWith(stem) || T.endsWith(stem))) continue;
+            hit = true;
+          } else if (stem.length > T.length + 1 && T.length >= 4) {
+            // 붙여 쓴 긴 단어 안에서 용어와 한 글자 다른 부분 찾기
+            const hs = approxFind(stem, T, 1);
+            hit = hs.some(h => !h.hasExact && h.dist === 1 && !terms.has(stem.slice(h.start, h.end)));
+          }
+          if (!hit) continue;
+          if (!best || stem.length - T.length === 0 && best.T.length < T.length || T.length > best.T.length) best = { T, stem };
+        }
+      }
+      if (!best) continue;
+      const k = pg.no + '|' + tok;
+      const n = (reported.get(k) || 0) + 1; reported.set(k, n);
+      if (n > 3) continue;
+      issues.push({
+        level: best.T.length >= 5 ? 1 : 2, type: '용어 오타 의심(사전)', page: pg.no, text: tok,
+        suggest: best.T + tok.slice(best.stem.length),
+        note: `사전 용어 "${best.T}"와 한 글자 차이`, ctx: s.text, bbox: s.bbox,
+      });
+    }
   }
 }
 
@@ -704,7 +904,7 @@ function renderFontPane() {
         <td class="mono"><strong>${esc(f.name)}</strong></td>
         <td><span class="badge ${f.embedded === '포함' ? 'b-green' : 'b-amber'}">${f.embedded}</span></td>
         <td>${esc(pageRanges(f.pages))} <span style="color:var(--ink3)">(${f.pages.length}쪽)</span></td>
-        <td style="color:var(--ink3);font-size:11px">${[f.subset ? '부분 포함(서브셋)' : '', f.type3 ? 'Type3(비트맵/도형 글꼴)' : ''].filter(Boolean).join(' · ')}</td>
+        <td style="color:var(--ink3);font-size:11px">${[f.hint, f.subset ? '부분 포함(서브셋)' : '', f.type3 ? 'Type3(비트맵/도형 글꼴)' : ''].filter(Boolean).join(' · ')}</td>
       </tr>`).join('')}</tbody></table></div>
     <div style="font-size:11px;color:var(--ink3);margin-top:10px;line-height:1.7">
       · <strong>포함</strong>: 글꼴 파일이 PDF 안에 들어 있음 (받는 쪽 PC에 글꼴이 없어도 그대로 보임) · <strong>미포함</strong>: 이름만 지정되어 있고 파일은 없음<br>
