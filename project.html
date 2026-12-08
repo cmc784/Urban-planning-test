@@ -727,29 +727,15 @@ window.APP_CONFIG = window.APP_CONFIG || { encodedKey: 'TVVVMk9ESTNNRVZHTUVORkxU
     </div>
 
     <!-- 산지명세서 작성 -->
-    <div class="work-card wc-green" onclick="goWork('sanji-myungse.html')">
-      <div class="wc-top">
-        <div class="wc-icon">🌲</div>
-        <span class="wc-badge badge-ready">사용 가능</span>
-      </div>
-      <div class="wc-title">산지명세서 작성</div>
-      <div class="wc-desc">연속지적도·구역계를 업로드해 산지(임야)를<br>분류하고, 산지구분도 매칭과 토지대장 정보를<br>반영한 산지명세서를 자동으로 작성합니다.</div>
-      <div class="wc-footer">
-        <span class="wc-tag">산지분류 · 산지구분도 · 산지내역서</span>
-        <span class="wc-arrow">→</span>
-      </div>
-    </div>
-
-    <!-- 시설별 산지편입조서 -->
     <div class="work-card wc-teal" onclick="goWork('sanji-facility-report.html')">
       <div class="wc-top">
         <div class="wc-icon">🏗️</div>
         <span class="wc-badge badge-ready">사용 가능</span>
       </div>
-      <div class="wc-title">시설별 산지편입조서</div>
-      <div class="wc-desc">토지이용계획 SHP를 업로드하면 산업시설·도로·공원 등<br>시설(레이어)별로 산지편입면적을 산출하고,<br>보전산지·준보전산지로 세분화한 조서를 작성합니다.</div>
+      <div class="wc-title">산지명세서 작성</div>
+      <div class="wc-desc">토지이용계획 SHP를 업로드하면 산업시설·도로·공원 등<br>시설(레이어)별로 산지편입면적을 산출하고,<br>산지명세서와 법정 협의 요청서(HWPX)까지 작성합니다.</div>
       <div class="wc-footer">
-        <span class="wc-tag">레이어 매칭 · 보전/준보전 · 시설별 면적조서</span>
+        <span class="wc-tag">산지분류 · 시설별 면적 · 협의 요청서</span>
         <span class="wc-arrow">→</span>
       </div>
     </div>
@@ -924,7 +910,7 @@ window.APP_CONFIG = window.APP_CONFIG || { encodedKey: 'TVVVMk9ESTNNRVZHTUVORkxU
     <div class="alert alert-blue">
       <span class="alert-icon">ℹ️</span>
       <div>
-        <strong>시설별 산지편입조서</strong>에서 저장한 <strong>산지내역서 엑셀</strong>(산지내역서_YYYYMMDD.xlsx)을 올려주세요.<br>
+        <strong>산지명세서 작성</strong>에서 저장한 <strong>산지내역서 엑셀</strong>(산지내역서_YYYYMMDD.xlsx)을 올려주세요.<br>
         <span style="font-size:12px">
           · Step 4에서 <strong>토지대장 정보 포함</strong>을 체크해야 공시지가가 들어갑니다.<br>
           · Step 4에서 <strong>산지구분도</strong>를 매칭한 뒤 Step 5 토지이용계획을 매칭해야 시설별 보전/준보전 면적이 나뉩니다.
@@ -1798,7 +1784,7 @@ function parseSanjiAoa(aoa) {
     gF: idx('보전산지-임업용(㎡)'), gG: idx('보전산지-공익용(㎡)'), gJ: idx('준보전산지(㎡)'),
     gongbu: idx('공부상면적(㎡)'), daejang: idx('대장구분'),
   };
-  if (col.pnu < 0) throw new Error('PNU 컬럼을 찾을 수 없습니다. 시설별 산지편입조서에서 저장한 산지내역서인지 확인해주세요.');
+  if (col.pnu < 0) throw new Error('PNU 컬럼을 찾을 수 없습니다. 산지명세서 작성에서 저장한 산지내역서인지 확인해주세요.');
 
   // 레이어 컬럼 탐지
   const layers = [];   // { name, cBo, cJun } | { name, c }
@@ -1820,7 +1806,7 @@ function parseSanjiAoa(aoa) {
       if (h.endsWith('(㎡)')) layers.push({ name: h.replace(/\(㎡\)$/, '').trim(), c });
     }
   }
-  if (layers.length === 0) throw new Error('토지이용계획(레이어)별 면적 컬럼이 없습니다. 시설별 산지편입조서 Step 5에서 토지이용계획 SHP를 매칭한 뒤 엑셀을 저장해주세요.');
+  if (layers.length === 0) throw new Error('토지이용계획(레이어)별 면적 컬럼이 없습니다. 산지명세서 작성 Step 5에서 토지이용계획 SHP를 매칭한 뒤 엑셀을 저장해주세요.');
 
   const hasGubun = col.gF >= 0 && col.gG >= 0 && col.gJ >= 0;
   if (!isSplit) {
